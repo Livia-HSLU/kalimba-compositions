@@ -169,8 +169,8 @@ who.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();pad.fo
 
 /* ---------- database (Supabase) ----------
    Paste your two values from Supabase (Project Settings > API keys) between the quotes: */
-const SUPABASE_URL = '';   // looks like https://abcdefghijkl.supabase.co
-const SUPABASE_KEY = '';   // the publishable key, starts with sb_publishable_
+const SUPABASE_URL = 'https://tpfkksjcnjjsmoznqgex.supabase.co';   // looks like https://abcdefghijkl.supabase.co
+const SUPABASE_KEY = 'sb_publishable_Q8dbHnmOpNTXixpqavN9LA_vDGXFl7C';   // the publishable key, starts with sb_publishable_
 const API=SUPABASE_URL.replace(/\/+$/,'')+'/rest/v1/pieces';
 const H={apikey:SUPABASE_KEY,'Content-Type':'application/json'};
 const ready=!!(SUPABASE_URL&&SUPABASE_KEY);
