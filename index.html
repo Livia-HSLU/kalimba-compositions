@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kalimba compositions</title>
+<meta name="description" content="A shared page of typed kalimba compositions. Press compose and write: every key plucks a soft pentatonic kalimba note and the typing is recorded with its timing. Anyone can press play on a saved piece to hear the harmony and watch the text appear exactly as it was typed, then replay it. Minimal centered serif design with highlighted text buttons.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#000);--ink:light-dark(#000,#fff);--blue:light-dark(#0000ff,#3b5bff);--soft:light-dark(#777,#999)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:20px/1.25 "Times New Roman",Times,serif;text-align:center;overflow-x:clip}
+main{max-width:760px;margin:0 auto;padding:44px 16px 80px}
+.b{font:inherit;border:0;padding:0 1px;margin:0;cursor:pointer;background:var(--ink);color:var(--bg);line-height:1.2}
+.b.blue{background:var(--blue);color:#fff}
+.b:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+.b[disabled]{opacity:.4;cursor:default}
+.note{color:var(--soft);font-size:16px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<style>
+#top{margin-bottom:56px}
+#composer{display:none;margin-top:36px}
+#composer.open{display:block}
+#who{font:inherit;text-align:center;border:0;outline:none;background:transparent;color:var(--ink);padding:2px 4px;width:min(100%,260px);font-size:20px}
+#pad{display:block;font:inherit;text-align:center;width:100%;min-height:160px;margin:22px 0 18px;padding:8px;border:0;outline:none;background:transparent;color:var(--ink);resize:none;overflow:hidden;line-height:1.25}
+#pad:focus{outline:none}
+#cbar{display:flex;gap:18px;justify-content:center;flex-wrap:wrap}
+#cmsg{margin-top:12px;min-height:20px}
+</style>
+<section id="top">
+  <button class="b blue" id="compose">compose</button>
+  <div id="composer">
+    <input id="who" placeholder="title" maxlength="100" autocomplete="off" aria-label="Title of your text">
+    <textarea id="pad" placeholder="start typing, every key rings" aria-label="Write your composition"></textarea>
+    <div id="cbar"><button class="b" id="save" disabled>save</button><button class="b" id="cancel">cancel</button></div>
+    <div id="cmsg" class="note"></div>
+  </div>
+</section>
+
+<style>
+.piece{margin:0 0 46px}
+.piece .txt{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 4px}
+.piece .txt:empty{display:none}
+.piece .txt+.b{margin-top:18px}
+.piece .meta+.b{margin-top:18px}
+.caret{display:inline-block;width:1px;height:1em;background:var(--ink);vertical-align:-2px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+#status{margin-bottom:40px}
+</style>
+<div id="status" class="note">loading compositions…</div>
+<section id="list"></section>
+</main>
+
+<script>
+{
+/* ---------- sound: the same kalimba as the Chrome extension ---------- */
+const NOTES=[55,57,60,62,64,67,69,72,74,76,79,81,84,86,88]; // G3 … E6, C major pentatonic
+const MAP={"Backquote":4,"Digit1":5,"Digit2":6,"Digit3":7,"Digit4":8,"Digit5":9,"Digit6":10,"Digit7":11,"Digit8":9,"Digit9":12,"Digit0":13,"Minus":14,"Equal":12,"KeyQ":4,"KeyW":5,"KeyE":6,"KeyR":7,"KeyT":8,"KeyY":9,"KeyU":10,"KeyI":8,"KeyO":11,"KeyP":12,"BracketLeft":13,"BracketRight":14,"KeyA":3,"KeyS":4,"KeyD":5,"KeyF":6,"KeyG":7,"KeyH":8,"KeyJ":9,"KeyK":10,"KeyL":9,"Semicolon":10,"Quote":11,"Backslash":12,"IntlBackslash":1,"KeyZ":2,"KeyX":3,"KeyC":4,"KeyV":5,"KeyB":4,"KeyN":6,"KeyM":7,"Comma":8,"Period":7,"Slash":9};
+// fallback for phones, whose keyboards don't report key positions: same notes by character (Swiss layout)
+const CHARS={'§':4,'1':5,'2':6,'3':7,'4':8,'5':9,'6':10,'7':11,'8':9,'9':12,'0':13,"'":14,'^':12,q:4,w:5,e:6,r:7,t:8,z:9,u:10,i:8,o:11,p:12,'ü':13,'¨':14,a:3,s:4,d:5,f:6,g:7,h:8,j:9,k:10,l:9,'ö':10,'ä':11,'$':12,'<':1,y:2,x:3,c:4,v:5,b:4,n:6,m:7,',':8,'.':7,'-':9};
+let ctx=null,master;
+function audio(){
+  if(ctx){if(ctx.state!=='running')ctx.resume();return}
+  ctx=new (window.AudioContext||window.webkitAudioContext)();
+  const comp=ctx.createDynamicsCompressor();comp.threshold.value=-18;comp.ratio.value=4;
+  master=ctx.createGain();master.gain.value=0.55;
+  const dry=ctx.createGain(),wet=ctx.createGain();dry.gain.value=0.8;wet.gain.value=0.48;
+  const conv=ctx.createConvolver(),len=ctx.sampleRate*4.5,buf=ctx.createBuffer(2,len,ctx.sampleRate);
+  for(let c=0;c<2;c++){const d=buf.getChannelData(c);for(let k=0;k<len;k++)d[k]=(Math.random()*2-1)*Math.pow(1-k/len,2.4)}
+  conv.buffer=buf;
+  const body=ctx.createBiquadFilter();body.type='lowshelf';body.frequency.value=280;body.gain.value=5;
+  const air=ctx.createBiquadFilter();air.type='highshelf';air.frequency.value=4000;air.gain.value=-3;
+  master.connect(dry);master.connect(conv);conv.connect(wet);dry.connect(body);wet.connect(body);body.connect(air);air.connect(comp);comp.connect(ctx.destination);
+}
+const voices=[];
+function voice(f0,f1,vel,dec,partials){
+  const t=ctx.currentTime,out=ctx.createGain();out.connect(master);
+  out.gain.setValueAtTime(0,t);out.gain.linearRampToValueAtTime(vel,t+0.005);
+  out.gain.exponentialRampToValueAtTime(vel*0.5,t+0.35);out.gain.exponentialRampToValueAtTime(0.0005,t+dec);
+  const oscs=[];
+  for(const [r,a,d] of partials){
+    if(f0*r>12000)continue;
+    const o=ctx.createOscillator(),g=ctx.createGain();
+    o.frequency.setValueAtTime(f0*r,t);
+    if(f1){o.frequency.setValueAtTime(f0*r,t+0.05);o.frequency.exponentialRampToValueAtTime(f1*r,t+0.22)}
+    g.gain.setValueAtTime(a,t);g.gain.exponentialRampToValueAtTime(0.0005,t+d);
+    o.connect(g);g.connect(out);o.start(t);o.stop(t+dec+0.05);oscs.push(o);
+  }
+  voices.push({out,oscs});
+  if(voices.length>28){const v=voices.shift(),n=ctx.currentTime;v.out.gain.cancelScheduledValues(n);v.out.gain.setTargetAtTime(0,n,0.08);v.oscs.forEach(o=>{try{o.stop(n+0.5)}catch(_){}})}
+  setTimeout(()=>{const k=voices.findIndex(v=>v.out===out);if(k>=0)voices.splice(k,1)},dec*1000+100);
+}
+const hz=m=>440*Math.pow(2,(m-69)/12);
+function pluck(i,vel){if(!ctx)return;const m=NOTES[i],dec=Math.max(3.5,7.2-(m-60)*0.11);voice(hz(m),0,vel,dec,[[1,1,dec],[2.01,0.05,dec*0.35],[5.4,0.16,0.25]])}
+function blue(){if(!ctx)return;voice(hz(51),hz(52),0.32,3.2,[[1,1,3.2],[2.01,0.08,1.3],[5.4,0.1,0.2]])}
+function chord(){[2,4,5].forEach((i,n)=>setTimeout(()=>pluck(i,0.32),n*90))}
+// SPACE: a short, soft bass note chosen by the length of the word just written:
+// short word (1-3 letters) C4, medium (4-6) A3, long (7+) G3, the deepest.
+const wordIdx=n=>n>=7?0:n>=4?1:2;
+function bass(i){if(!ctx)return;voice(hz(NOTES[i]),0,0.26,2.2,[[1,1,2.2],[2.01,0.04,0.8]])}
+// SPACE: a soft C5 in the middle of the range, with its octave very quietly on top,
+// so it sounds like a small, fuller bell you recognize between the words.
+function spaceTone(){if(!ctx)return;voice(hz(72),0,0.3,3.2,[[1,1,3.2],[2,0.22,1.6],[5.4,0.08,0.15]])}
+// Enter plays one soft C4.
+function sound(ev){if(ev[1]==='n')pluck(ev[2],ev[3]||0.4);else if(ev[1]==='p'||ev[1]==='s'||ev[1]==='b')spaceTone();else if(ev[1]==='c')pluck(2,0.34)}
+
+/* ---------- helpers ---------- */
+const $=id=>document.getElementById(id);
+const pad2=n=>String(n).padStart(2,'0');
+const stamp=ms=>{const d=new Date(ms);return `${pad2(d.getDate())}.${pad2(d.getMonth()+1)}. ${pad2(d.getHours())}:${pad2(d.getMinutes())}`};
+const MAXLEN=240000; // keeps each composition inside one database document
+const MAXPAUSE=10000; // in playback, pauses longer than 10 s are shortened to 10 s
+
+/* ---------- compose: record every keystroke with its timing ---------- */
+const composeBtn=$('compose'),composer=$('composer'),pad=$('pad'),who=$('who'),saveBtn=$('save'),cmsg=$('cmsg');
+let rec=null,prev='',lastKeySound=0,word=0;
+function resetRec(){word=0;rec={t0:0,ev:[],size:2};prev='';pad.value='';grow();saveBtn.disabled=true;cmsg.textContent=''}
+function now(){if(!rec.t0)rec.t0=performance.now();return Math.round(performance.now()-rec.t0)}
+function push(e){
+  const s=JSON.stringify(e).length+1;
+  if(rec.size+s>MAXLEN){cmsg.textContent='This composition has reached its maximum length. Save it to keep it.';return false}
+  rec.size+=s;rec.ev.push(e);return true;
+}
+function grow(){pad.style.height='auto';pad.style.height=Math.max(160,pad.scrollHeight+4)+'px'}
+composeBtn.addEventListener('click',()=>{
+  audio();stopAll();
+  const open=!composer.classList.contains('open');
+  composer.classList.toggle('open',open);
+  if(open){resetRec();(who.value?pad:who).focus()}
+});
+$('cancel').addEventListener('click',()=>{if(rec&&rec.ev.length&&!confirmDiscard())return;composer.classList.remove('open');resetRec()});
+let discardArmed=0;
+function confirmDiscard(){ // no dialogs in this page: press cancel twice to throw away a started piece
+  if(Date.now()-discardArmed<3000)return true;
+  discardArmed=Date.now();cmsg.textContent='Press cancel again to throw this composition away.';return false;
+}
+pad.addEventListener('keydown',e=>{
+  if(e.repeat||e.metaKey||e.ctrlKey||e.altKey)return;
+  audio();
+  let ev=null;
+  if(e.code==='Space'){ev=[0,'p'];word=0}
+  else if(e.code==='Enter'||e.code==='NumpadEnter'){ev=[0,'c'];word=0}
+  else if(e.code in MAP){ev=[0,'n',MAP[e.code],+(0.32+Math.random()*0.18).toFixed(2)];word++}
+  if(!ev)return;
+  ev[0]=now();if(push(ev)){sound(ev);lastKeySound=performance.now()}
+});
+pad.addEventListener('input',()=>{
+  const cur=pad.value;
+  let p=0;const max=Math.min(prev.length,cur.length);
+  while(p<max&&prev[p]===cur[p])p++;
+  let s=0;while(s<max-p&&prev[prev.length-1-s]===cur[cur.length-1-s])s++;
+  const del=prev.length-p-s,ins=cur.slice(p,cur.length-s);
+  // phone keyboards: no key position, so play the note from the typed character
+  if(ins.length===1&&performance.now()-lastKeySound>60){
+    const ch=ins.toLowerCase();let ev=null;
+    if(ch===' '){ev=[now(),'p'];word=0}else if(ch==='\n'){ev=[now(),'c'];word=0}else if(ch in CHARS){ev=[now(),'n',CHARS[ch],0.4];word++}
+    if(ev){audio();if(push(ev))sound(ev)}
+  }
+  if(!push([now(),'e',p,del,ins])){pad.value=prev;return}
+  prev=cur;grow();
+  saveBtn.disabled=!cur.trim();
+  if(cmsg.textContent.startsWith('Press cancel'))cmsg.textContent='';
+});
+who.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();pad.focus()}});
+
+/* ---------- database (Supabase) ----------
+   Paste your two values from Supabase (Project Settings > API keys) between the quotes: */
+const SUPABASE_URL = '';   // looks like https://abcdefghijkl.supabase.co
+const SUPABASE_KEY = '';   // the publishable key, starts with sb_publishable_
+const API=SUPABASE_URL.replace(/\/+$/,'')+'/rest/v1/pieces';
+const H={apikey:SUPABASE_KEY,'Content-Type':'application/json'};
+const ready=!!(SUPABASE_URL&&SUPABASE_KEY);
+const status=$('status'),list=$('list');
+saveBtn.addEventListener('click',async()=>{
+  const name=who.value.trim();
+  if(!name){cmsg.textContent='Add a title first.';who.focus();return}
+  if(!ready){cmsg.textContent='This page isn\u2019t connected to its database yet.';return}
+  const last=rec.ev.length?rec.ev[rec.ev.length-1][0]:0;
+  saveBtn.disabled=true;cmsg.textContent='saving…';
+  try{
+    const r=await fetch(API,{method:'POST',headers:{...H,Prefer:'return=minimal'},body:JSON.stringify({name:name.slice(0,100),created:Date.now(),dur:last,ev:JSON.stringify(rec.ev)})});
+    if(!r.ok)throw new Error(r.status);
+    composer.classList.remove('open');resetRec();refresh();
+  }catch(err){saveBtn.disabled=false;cmsg.textContent='Couldn\u2019t save. Try again in a moment.'}
+});
+
+/* ---------- the list of compositions ---------- */
+const rows=new Map(); // id -> row
+function rowFor(id,data){
+  const el=document.createElement('div');el.className='piece';
+  const meta=document.createElement('div');meta.className='meta';
+  const txt=document.createElement('div');txt.className='txt';
+  const btn=document.createElement('button');btn.className='b';btn.textContent='play';
+  el.append(meta,txt,btn);
+  const r={id,el,meta,txt,btn,data};
+  btn.addEventListener('click',()=>{audio();if(playing&&playing.row===r){stopAll();return}play(r)});
+  fill(r);return r;
+}
+function fill(r){r.meta.textContent=`${String(r.data.name||'untitled')}, ${stamp(+r.data.created||0)}`}
+let loaded=false;
+async function refresh(){
+  if(!ready){status.textContent='This page isn\u2019t connected to its database yet.';composeBtn.disabled=true;return}
+  try{
+    const r=await fetch(API+'?select=id,name,created&order=created.desc&limit=500',{headers:H});
+    if(!r.ok)throw new Error(r.status);
+    const docs=await r.json();loaded=true;
+    const seen=new Set();
+    docs.forEach((d,i)=>{
+      const id=String(d.id);seen.add(id);
+      let row=rows.get(id);
+      if(!row){row=rowFor(id,d);rows.set(id,row)}
+      if(list.children[i]!==row.el)list.insertBefore(row.el,list.children[i]||null);
+    });
+    for(const [id,row] of rows)if(!seen.has(id)){if(playing&&playing.row===row)stopAll();row.el.remove();rows.delete(id)}
+    status.textContent=docs.length?'':'No compositions yet. Press compose to write the first one.';
+  }catch(_){if(!loaded)status.textContent='The compositions couldn\u2019t be loaded. Check your connection and reload the page.'}
+}
+refresh();
+setInterval(()=>{if(document.visibilityState==='visible')refresh()},20000); // picks up new compositions by others
+
+/* ---------- playback: the text writes itself with its harmony ---------- */
+let playing=null;
+function stopAll(){
+  if(!playing)return;
+  clearTimeout(playing.to);
+  const r=playing.row;playing=null;
+  r.txt.textContent=r.txt.textContent; // drops the caret
+  r.btn.textContent=r.txt.textContent?'replay':'play';
+}
+async function play(r){
+  stopAll();
+  if(r.data.ev===undefined){
+    r.btn.textContent='loading…';
+    try{const res=await fetch(API+'?select=ev&id=eq.'+encodeURIComponent(r.id),{headers:H});const j=await res.json();r.data={...r.data,ev:(j[0]&&j[0].ev)||'[]'}}
+    catch(_){r.btn.textContent='play';return}
+  }
+  let ev=[];try{ev=JSON.parse(r.data.ev||'[]')}catch(_){}
+  // shorten very long pauses so a listener isn't left waiting
+  let shift=0,last=0;const evs=ev.map(e=>{const gap=e[0]-last;last=e[0];if(gap>MAXPAUSE)shift+=gap-MAXPAUSE;return [e[0]-shift,...e.slice(1)]});
+  let text='',i=0;const t0=performance.now();
+  const caret=document.createElement('span');caret.className='caret';
+  const show=()=>{r.txt.textContent=text;r.txt.append(caret)};
+  r.btn.textContent='stop';show();
+  const p={row:r,to:0};playing=p;
+  (function tick(){
+    if(playing!==p)return;
+    const el=performance.now()-t0;let changed=false;
+    while(i<evs.length&&evs[i][0]<=el){
+      const e=evs[i++];
+      if(e[1]==='e'){text=text.slice(0,e[2])+e[4]+text.slice(e[2]+e[3]);changed=true}
+      else sound(e);
+    }
+    if(changed)show();
+    if(i<evs.length)p.to=setTimeout(tick,Math.max(0,Math.min(40,evs[i][0]-el)));
+    else{playing=null;r.txt.textContent=text;r.btn.textContent='replay'}
+  })();
+}
+}
+</script>
+</body>
+</html>
